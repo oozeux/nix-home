@@ -5,6 +5,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSUME_YES=false
 NO_APPLY=false
+MODULES_ONLY=false
 ARGS_GIVEN=false
 
 source "$REPO/scripts/ui.sh"
@@ -17,6 +18,7 @@ Uso: install-nix-home.sh [opciones]
 
   Pregunta antes de cada cambio y respalda cada archivo que modifica.
 
+  --modules   Solo elige compositores y módulos opcionales (y compila)
   --no-apply  Personaliza los archivos pero no compila ni aplica el sistema
   -y, --yes   No pregunta; usa la respuesta sugerida (nunca aplica el sistema)
   -h, --help  Muestra esta ayuda
@@ -27,6 +29,7 @@ parse_args() {
   while [ "$#" -gt 0 ]; do
     ARGS_GIVEN=true
     case "$1" in
+      --modules) MODULES_ONLY=true ;;
       --no-apply) NO_APPLY=true ;;
       -y|--yes) ASSUME_YES=true ;;
       -h|--help) usage; exit 0 ;;
@@ -133,7 +136,7 @@ phase_user() {
   if [ "$desc" = "$cur_d" ]; then
     ui_ok "Nombre visible ya coincide ($desc)"
   elif valid_text "$desc"; then
-    apply_assign modules/users.nix description "$desc" "el nombre visible del usuario"
+    apply_assign modules/core/users.nix description "$desc" "el nombre visible del usuario"
   fi
 }
 
@@ -147,7 +150,7 @@ phase_host() {
   ui_info "En el repositorio: hostName=$cur · flake=$flake"
 
   if [ -z "$new" ] || ! valid_host "$new"; then
-    ui_warn "No se pudo usar el nombre detectado; edita networking.nix y flake.nix a mano."
+    ui_warn "No se pudo usar el nombre detectado; edita modules/core/networking.nix y flake.nix a mano."
     return 0
   fi
   if [ "$cur" = "$new" ] && [ "$flake" = "$new" ]; then
@@ -177,9 +180,9 @@ sys_setting() {
 }
 
 phase_system() {
-  sys_setting "la zona horaria" modules/networking.nix time.timeZone "$(detect_tz)" "$(cur_tz)" valid_tz
-  sys_setting "el idioma" modules/networking.nix i18n.defaultLocale "$(detect_locale)" "$(cur_locale)" valid_locale
-  sys_setting "la distribución del teclado" modules/networking.nix layout "$(detect_kb)" "$(cur_kb)" valid_kb
+  sys_setting "la zona horaria" modules/core/locale.nix time.timeZone "$(detect_tz)" "$(cur_tz)" valid_tz
+  sys_setting "el idioma" modules/core/locale.nix i18n.defaultLocale "$(detect_locale)" "$(cur_locale)" valid_locale
+  sys_setting "la distribución del teclado" modules/core/locale.nix layout "$(detect_kb)" "$(cur_kb)" valid_kb
 }
 
 # ── Hardware ──
@@ -232,7 +235,7 @@ phase_hardware() {
   esac
   ask_choice choice "¿Qué GPU debe usar la configuración?" "$def" \
     "Solo debe quedar activo un módulo de GPU." \
-    -- "NVIDIA (modules/nvidia.nix)" "AMD (modules/amdgpu.nix)" "Intel u otra (sin módulo de GPU)"
+    -- "NVIDIA (modules/hardware/gpu/nvidia.nix)" "AMD (modules/hardware/gpu/amdgpu.nix)" "Intel u otra (sin módulo de GPU)"
   case "$choice" in
     NVIDIA*) want=nvidia ;;
     AMD*) want=amd ;;
@@ -241,6 +244,59 @@ phase_hardware() {
   apply_gpu "$want"
   if [ "$EDIT_RESULT" = "none" ]; then ui_ok "La GPU ya está configurada como '$(cur_gpu)'"; fi
   regen_hardware
+}
+
+# ── Módulos ──
+modules_collect() {
+  local group="$1" id st label desc
+  UI_ML=()
+  UI_MS=()
+  MOD_IDS=()
+  for id in $(mod_ids); do
+    st="$(mod_state "$id")"
+    if [ "$st" = "missing" ]; then continue; fi
+    if [ "$group" = "compositor" ] && [ "$(mod_group "$id")" != "compositor" ]; then continue; fi
+    if [ "$group" = "other" ] && [ "$(mod_group "$id")" = "compositor" ]; then continue; fi
+    label="$(mod_label "$id")"
+    desc="$(mod_desc "$id")"
+    if [ "$group" = "other" ]; then label="$(mod_group_label "$(mod_group "$id")") · $label"; fi
+    UI_ML+=("$label — $desc")
+    if [ "$st" = "on" ]; then UI_MS+=(1); else UI_MS+=(0); fi
+    MOD_IDS+=("$id")
+  done
+}
+
+modules_diff() {
+  local i id st want
+  for i in "${!MOD_IDS[@]}"; do
+    id="${MOD_IDS[$i]}"
+    st="$(mod_state "$id")"
+    if [ "${UI_MS[$i]}" -eq 1 ]; then want=on; else want=off; fi
+    if [ "$st" != "$want" ]; then CHANGES+=("$id=$want"); fi
+  done
+}
+
+phase_modules() {
+  CHANGES=()
+  ui_info "Hyprland y OozeLogin forman la base y siempre quedan instalados."
+
+  modules_collect compositor
+  if [ "${#MOD_IDS[@]}" -gt 0 ]; then
+    ask_multi "¿Qué compositores quieres tener además de Hyprland?" \
+      "Marca los que quieras poder elegir al iniciar sesión." \
+      "MangoWM y Umbriel descargan sus propios inputs del flake al compilar." --
+    modules_diff
+  fi
+
+  modules_collect other
+  if [ "${#MOD_IDS[@]}" -gt 0 ]; then
+    ask_multi "¿Qué módulos opcionales quieres activar?" \
+      "Lo marcado se instala; lo desmarcado queda desactivado (archivo con _)." \
+      "Puedes cambiarlos después con ./install-nix-home.sh --modules." --
+    modules_diff
+  fi
+
+  apply_modules "${CHANGES[@]}"
 }
 
 # ── Compilación ──
@@ -291,6 +347,7 @@ summary() {
   ui_row "Idioma" "$(cur_locale)"
   ui_row "Teclado" "$(cur_kb)"
   ui_row "GPU" "$(cur_gpu)"
+  ui_row "Módulos" "$(modules_summary)"
   if [ -n "$APPLIED_MODE" ]; then
     ui_row "Sistema" "aplicado ($APPLIED_MODE)"
   else
@@ -311,27 +368,37 @@ main() {
   ui_intro "Te pregunto antes de cada cambio: nada se modifica sin tu confirmación." \
     "Cada archivo que se edita se respalda en $BACKUP_DIR."
 
-  if $NO_APPLY; then UI_PHASE_TOTAL=6; else UI_PHASE_TOTAL=7; fi
+  if $MODULES_ONLY; then
+    UI_PHASE_TOTAL=4
+  else
+    UI_PHASE_TOTAL=8
+  fi
+  if $NO_APPLY; then UI_PHASE_TOTAL=$((UI_PHASE_TOTAL - 1)); fi
 
   ui_phase "Revisando" "REVISANDO"
   pre_checks
   if ! ask_yes_no "¿Continuar con la personalización?" y \
-    "Se edita este repositorio (usuario, equipo, sistema y hardware)."; then
+    "Se edita este repositorio (usuario, equipo, sistema, hardware y módulos)."; then
     ui_info "Cancelado. No se cambió nada."
     exit 0
   fi
 
-  ui_phase "Usuario" "USUARIO"
-  phase_user
+  if ! $MODULES_ONLY; then
+    ui_phase "Usuario" "USUARIO"
+    phase_user
 
-  ui_phase "Equipo" "EQUIPO"
-  phase_host
+    ui_phase "Equipo" "EQUIPO"
+    phase_host
 
-  ui_phase "Sistema" "SISTEMA"
-  phase_system
+    ui_phase "Sistema" "SISTEMA"
+    phase_system
 
-  ui_phase "Hardware" "HARDWARE"
-  phase_hardware
+    ui_phase "Hardware" "HARDWARE"
+    phase_hardware
+  fi
+
+  ui_phase "Módulos" "MODULOS"
+  phase_modules
 
   save_state
 

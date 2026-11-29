@@ -2,7 +2,7 @@
 name = "nix-home-installer"
 version = "0.1.0"
 edition = "2021"
-description = "A small visual manager for a modular NixOS + Home Manager configuration"
+description = "A small visual manager for a modular NixOS configuration"
 license = "MIT"
 
 [[bin]]

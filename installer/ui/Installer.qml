@@ -29,6 +29,8 @@ FloatingWindow {
     property string applyMode: "switch"
     property string resultKind: ""
     property string resultText: ""
+    property var modules: []
+    property string gpu: "none"
     property var targets: []
     property var inConfig: ({})
     property var allFiles: []
@@ -47,6 +49,7 @@ FloatingWindow {
 
     readonly property var tabInfo: [
         { title: "Buscar y explorar paquetes", sub: "Encuentra, prueba sin instalar y añade aplicaciones desde Nixpkgs" },
+        { title: "Módulos y compositores", sub: "Activa o desactiva compositores, servicios y la GPU sin tocar archivos" },
         { title: "Revisar y aplicar", sub: "Valida, prueba y aplica tus cambios paso a paso, con la salida en vivo" },
         { title: "Editor", sub: "Edita cualquier archivo .nix del repositorio" },
         { title: "Ajustes", sub: "Paletas de colores, formas, texto y ventana" }
@@ -94,6 +97,8 @@ FloatingWindow {
                 win.inConfig = map
                 win.targets = t.data
             })
+            backend.call("modules", [], m => { if (m.ok) win.modules = m.data })
+            backend.call("gpu", [], g => { if (g.ok) win.gpu = g.data.gpu })
             backend.call("files", [], f => { if (f.ok) win.allFiles = f.data })
             backend.call("diff", [], d => { if (d.ok) win.diffText = d.data })
         })
@@ -146,6 +151,31 @@ FloatingWindow {
         })
     }
 
+    function setModule(id, on) {
+        win.resetResult()
+        backend.call("module-set", [id, on ? "on" : "off"], res => {
+            if (res.ok) win.toast((on ? "＋ " : "− ") + "módulo " + id)
+            else win.toast(res.error, false)
+            win.refresh()
+        })
+    }
+
+    function setGpu(id) {
+        win.resetResult()
+        backend.call("gpu-set", [id], res => {
+            if (res.ok) win.toast("GPU: " + id)
+            else win.toast(res.error, false)
+            win.refresh()
+        })
+    }
+
+    function undoPending(p) {
+        if (p.kind === "module") win.setModule(p.id, p.action !== "add")
+        else if (p.kind === "gpu") win.setGpu(p.id)
+        else if (p.action === "add") win.removePackage(p.attr, p.file)
+        else win.addPackage(p.attr, p.file)
+    }
+
     function revertAll() {
         win.resetResult()
         backend.call("revert", [], res => {
@@ -156,12 +186,12 @@ FloatingWindow {
     }
 
     function openFile(rel, line) {
-        win.tab = 2
+        win.tab = 3
         Qt.callLater(() => editor.open(rel, line))
     }
 
     function showOutput() {
-        win.tab = 1
+        win.tab = 2
         changes.view = "log"
     }
 
@@ -339,6 +369,7 @@ FloatingWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.tab = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.tab = 3 }
+    Shortcut { sequence: "Ctrl+5"; onActivated: win.tab = 4 }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestClose(false) }
 
     Item {
@@ -395,12 +426,13 @@ FloatingWindow {
                     Item { Layout.preferredHeight: 16 }
 
                     NavItem { app: win; tabIndex: 0; name: "Paquetes"; icon: "⌕" }
-                    NavItem { app: win; tabIndex: 1; name: "Cambios"; icon: "±" }
-                    NavItem { app: win; tabIndex: 2; name: "Editor"; icon: "✎" }
+                    NavItem { app: win; tabIndex: 1; name: "Módulos"; icon: "◫" }
+                    NavItem { app: win; tabIndex: 2; name: "Cambios"; icon: "±" }
+                    NavItem { app: win; tabIndex: 3; name: "Editor"; icon: "✎" }
 
                     Item { Layout.fillHeight: true }
 
-                    NavItem { app: win; tabIndex: 3; name: "Ajustes"; icon: "⚙" }
+                    NavItem { app: win; tabIndex: 4; name: "Ajustes"; icon: "⚙" }
 
                     Rectangle { Layout.fillWidth: true; Layout.topMargin: 6; Layout.bottomMargin: 6; height: 1; color: Pal.border }
 
@@ -500,9 +532,10 @@ FloatingWindow {
                         Layout.fillHeight: true
 
                         SearchPage { anchors.fill: parent; app: win; visible: win.tab === 0 }
-                        ChangesPage { id: changes; anchors.fill: parent; app: win; visible: win.tab === 1 }
-                        EditorPage { id: editor; anchors.fill: parent; app: win; visible: win.tab === 2 }
-                        SettingsPage { anchors.fill: parent; app: win; visible: win.tab === 3 }
+                        ModulesPage { anchors.fill: parent; app: win; visible: win.tab === 1 }
+                        ChangesPage { id: changes; anchors.fill: parent; app: win; visible: win.tab === 2 }
+                        EditorPage { id: editor; anchors.fill: parent; app: win; visible: win.tab === 3 }
+                        SettingsPage { anchors.fill: parent; app: win; visible: win.tab === 4 }
                     }
                 }
 

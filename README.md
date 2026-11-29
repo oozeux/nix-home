@@ -1,6 +1,6 @@
 # ❄️ Configuración de NixOS
 
-Una configuración modular de NixOS que utiliza **Flakes** y **Home Manager**,
+Una configuración modular de NixOS que utiliza **Flakes** (sin Home Manager),
 con Hyprland, niri, MangoWM, QuickShell, compatibilidad con NVIDIA,
 herramientas para videojuegos y paquetes de desarrollo.
 
@@ -20,12 +20,14 @@ se mantienen por separado en
 - **Videojuegos:** Steam con Millennium, Lutris, herramientas de Wine/Proton,
   MangoHud y Prism Launcher.
 - **Aplicaciones:** navegadores, comunicación, desarrollo, terminal,
-  administración de archivos y herramientas multimedia configuradas con
-  Home Manager.
+  administración de archivos y herramientas multimedia, organizadas por
+  categorías en `modules/`.
 - **Instalador:** una interfaz gráfica de QuickShell para editar archivos Nix
   compatibles, revisar cambios y compilar, probar y aplicar la configuración.
 
 ## Antes de instalar
+
+Esta es una nueva version de mi configuración recomiendo renombrar la configuracion anterior y comenzar con esta desde el script de instalacion con el mismo nombre de carpeta nix-home.
 
 Requisitos:
 
@@ -59,13 +61,13 @@ aplicarlo. Cada archivo editado se respalda en
 Opciones: `--no-apply` personaliza sin compilar ni aplicar; `--yes` usa las
 respuestas sugeridas y nunca aplica el sistema.
 
-`system.stateVersion` y `home.stateVersion` no se tocan.
+`system.stateVersion` no se toca.
 
 ### Instalación manual
 
 1. `sudo nixos-generate-config --show-hardware-config > hardware-configuration.nix`
 2. Sustituye `oozenix` por tu usuario (`grep -RIn --exclude-dir=.git 'oozenix' .`)
-   y revisa `modules/networking.nix`, `flake.nix` y los módulos de GPU.
+   y revisa `modules/core/networking.nix`, `flake.nix` y los módulos de GPU.
 3. `git add` de los archivos nuevos (los flakes solo ven lo registrado en git).
 4. `sudo nixos-rebuild dry-build --flake .#nixos` y después `switch`.
 
@@ -83,6 +85,12 @@ cd ~/nix-home
 | Tus valores | Restaura tu `hardware-configuration.nix` y reaplica usuario, equipo, zona horaria, idioma, teclado y GPU guardados por el instalador, también en archivos nuevos. |
 | Dependencias | Opcional: `nix flake update`. |
 | Compilar | Igual que en la instalación. |
+
+Si tus cambios locales no se pueden mezclar con la versión nueva, el archivo
+queda con la versión nueva y tus líneas se añaden al final como comentario
+`# ── Cambios locales … ──` (sin marcadores de conflicto). Además se guarda una
+copia en la carpeta de respaldos y el stash se conserva. El actualizador
+se detiene antes de compilar si encuentra marcadores de conflicto.
 
 Opciones: `--check` solo informa; `--deps` actualiza también `flake.lock`;
 `--no-apply` omite la compilación; `--force` continúa sin commits nuevos;
@@ -130,8 +138,8 @@ whoami
 ```
 
 Sustituye el nombre de ejemplo `oozenix` por el tuyo en todos los lugares
-donde esté escrito directamente (principalmente en `modules/users.nix` y
-`home/default.nix`). Para encontrar todas las apariciones desde la raíz del
+donde esté escrito directamente (principalmente en `modules/core/users.nix`
+y `modules/virtualization/qemu.nix`). Para encontrar todas las apariciones desde la raíz del
 repositorio, ejecuta:
 
 ```bash
@@ -143,11 +151,29 @@ es un nombre de usuario, una ruta (`/home/oozenix`) o una cadena sin relación.
 
 - Si descargaste el repositorio como ZIP en lugar de clonarlo, `git pull` no
   estará disponible. Descarga el ZIP nuevo y copia sobre él tus archivos
-  modificados (`hardware-configuration.nix`, `modules/users.nix`,
-  `home/default.nix`, etc.), o cambia a `git clone` para facilitar futuras
+  modificados (`hardware-configuration.nix`, `modules/core/users.nix`,
+  etc.), o cambia a `git clone` para facilitar futuras
   actualizaciones.
 - Si algo deja de funcionar, vuelve a la generación anterior con
   `sudo nixos-rebuild switch --rollback`.
+
+## Módulos opcionales y compositores
+
+Un módulo inactivo lleva `_` al inicio del nombre (`_suwayomi.nix`) y la carga
+automática lo ignora. Activarlo es quitar el `_`. Los módulos que necesitan un
+input extra (MangoWM, Umbriel) también descomentan su bloque en `flake.nix`.
+
+- Catálogo: `scripts/modules.conf`, una línea por módulo:
+  `grupo|id|ruta (activo)|default|etiqueta|descripción|input`.
+- Instalador de terminal: pregunta por compositores y módulos opcionales;
+  `./install-nix-home.sh --modules` solo repasa esta parte.
+- Instalador gráfico: pestaña **Módulos** (Ctrl+2), con selector de GPU.
+  CLI equivalente: `modules`, `module-set <repo> <id> on|off`, `gpu`, `gpu-set`.
+- El actualizador reaplica tu selección guardada (`mod_<id>` en el archivo de
+  estado) y avisa de módulos nuevos del catálogo.
+- Hyprland y OozeLogin forman la base y no se desactivan.
+
+Para añadir uno: crea el archivo en `modules/` y una línea en `modules.conf`.
 
 ## Comandos habituales
 
@@ -210,9 +236,10 @@ compilación mediante `CARGO_TARGET_DIR`.
 
 ## OozeLogin (pantalla de inicio de sesión)
 
-`modules/oozelogin.nix` habilita OozeLogin, una pantalla de bienvenida de
+`modules/desktop/shell/oozelogin.nix` habilita OozeLogin, una pantalla de bienvenida de
 QuickShell para greetd que cuenta con su propia ventana de ajustes.
-Reemplaza a tuigreet.
+Reemplaza a tuigreet. Encontrarás más detalles en
+`modules/desktop/shell/oozelogin.nix`.
 
 | Comando | Función |
 |---|---|
@@ -232,28 +259,47 @@ con `oozelogin-preview` antes de aplicarlos.
 .
 ├── flake.nix
 ├── flake.lock
-├── configuration.nix
+├── configuration.nix            # hardware, modules/ y el módulo de GPU
 ├── hardware-configuration.nix
-├── install-nix-home.sh   # Instalador interactivo
-├── update-nix-home.sh    # Actualizador
-├── scripts/              # Interfaz de terminal y funciones compartidas
-├── modules/       # Módulos del sistema, controladores, servicios
-├── home/          # Configuración de Home Manager y aplicaciones del usuario
-└── installer/     # Interfaz de QuickShell y backend de Rust
+├── install-nix-home.sh          # Instalador interactivo
+├── update-nix-home.sh           # Actualizador
+├── scripts/                     # Interfaz de terminal y funciones compartidas
+├── installer/                   # Interfaz de QuickShell y backend de Rust
+└── modules/
+    ├── default.nix              # Importa automáticamente todos los .nix
+    ├── core/                    # boot, nix, red, idioma, usuario, polkit, compatibilidad
+    ├── hardware/                # audio, bluetooth y gpu/ (nvidia, amdgpu)
+    ├── desktop/                 # compositors/, shell/, temas, fuentes, utilidades Wayland
+    ├── services/                # flatpak, energía, almacenamiento, impresión, suwayomi
+    ├── virtualization/          # qemu / libvirt
+    ├── gaming/                  # steam, gamemode, launchers, compatibilidad, rendimiento
+    ├── development/             # herramientas, lenguajes, direnv
+    └── apps/                    # aplicaciones por categoría (navegadores, audio, media/…)
 ```
+
+### Cómo añadir cosas
+
+- **Un paquete:** agrégalo a la lista `environment.systemPackages` del archivo
+  de su categoría (por ejemplo `modules/apps/browsers.nix`).
+- **Una categoría nueva:** crea un archivo `.nix` dentro de la carpeta que
+  corresponda. `modules/default.nix` lo importa solo; no hay que tocar ningún
+  listado. Recuerda `git add`, porque los flakes solo ven archivos registrados.
+- **Desactivar un módulo:** renómbralo con el prefijo `_` (por ejemplo
+  `_fcitx5.nix`) y deja de importarse.
+- **GPU:** `modules/hardware/gpu/` no se autoimporta. Elige el módulo en
+  `configuration.nix`.
 
 ## Notas importantes
 
-- **Versión del sistema:** Mantén `system.stateVersion` y
-  `home.stateVersion` de Home Manager en las versiones utilizadas cuando se
-  instaló el sistema por primera vez. No las cambies solo para actualizar
+- **Versión del sistema:** Mantén `system.stateVersion` en la versión utilizada cuando se
+  instaló el sistema por primera vez. No lo cambies solo para actualizar
   NixOS.
-- **Entorno NVIDIA:** `modules/nvidia.nix` establece variables de entorno
+- **Entorno NVIDIA:** `modules/hardware/gpu/nvidia.nix` establece variables de entorno
   relacionadas con los gráficos. Si la configuración de tu compositor
   establece esas mismas variables, asegúrate de que los valores coincidan.
-- **Polkit:** Revisa `modules/polkit.nix`; define qué acciones privilegiadas
+- **Polkit:** Revisa `modules/core/polkit.nix`; define qué acciones privilegiadas
   de energía se pueden realizar sin contraseña.
-- **Mantenimiento:** Revisa `modules/maintenance.nix` y asegúrate de que los
+- **Mantenimiento:** Revisa `modules/core/maintenance.nix` y asegúrate de que los
   ajustes de mantenimiento de Btrfs correspondan a tu sistema de archivos.
 - **`flake.lock`:** Mantén este archivo registrado en Git cuando la
   configuración esté en un estado estable, ya que `nix flake update` puede

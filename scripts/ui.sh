@@ -436,3 +436,80 @@ ask_choice() {
   ui_cursor_show
   printf -v "$var" '%s' "${options[$sel]}"
 }
+
+UI_ML=()
+UI_MS=()
+
+ui_multi_draw() {
+  local sel="$1" redraw="$2" final="$3" count="$4" i mark label inner pad
+  inner=$((UI_WIDTH - 14))
+  if [ "$redraw" = true ]; then printf '\033[%dA' $((count + 1)); fi
+  for ((i = 0; i < count; i++)); do
+    label="${UI_ML[$i]}"
+    if [ "${#label}" -gt "$inner" ]; then label="${label:0:$((inner - 1))}…"; fi
+    pad=$((inner - ${#label}))
+    if [ "$pad" -lt 0 ]; then pad=0; fi
+    if [ "${UI_MS[$i]}" -eq 1 ]; then mark="[x]"; else mark="[ ]"; fi
+    if [ "$i" -eq "$sel" ] && [ "$final" != true ]; then
+      printf '\r\033[2K    %s%s ▶ %s  %s%*s%s\n' "$C_BG_CYAN" "$C_BOLD" "$mark" "$label" "$pad" "" "$C_RESET"
+    elif [ "${UI_MS[$i]}" -eq 1 ]; then
+      printf '\r\033[2K      %s%s%s  %s\n' "$C_GREEN" "$mark" "$C_RESET" "$label"
+    else
+      printf '\r\033[2K      %s%s  %s%s\n' "$C_DIM" "$mark" "$label" "$C_RESET"
+    fi
+  done
+  if [ "$final" = true ]; then
+    printf '\r\033[2K    %s✓ Selección guardada%s\n' "$C_GREEN" "$C_RESET"
+  else
+    printf '\r\033[2K    %s↑/↓ moverte · Espacio marcar · Enter confirmar · A todos · N ninguno%s\n' "$C_DIM" "$C_RESET"
+  fi
+}
+
+ask_multi() {
+  local title="$1" count sel=0 drawn=false reply i
+  local help=()
+  shift
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    help+=("$1")
+    shift
+  done
+  if [ "$#" -gt 0 ]; then shift; fi
+  count=${#UI_ML[@]}
+
+  ui_question "$title" "${help[@]}"
+  if [ "$count" -eq 0 ]; then return 0; fi
+
+  if ui_auto; then
+    printf '    %s› respuesta automática: se deja como está%s\n' "$C_YELLOW" "$C_RESET"
+    return 0
+  fi
+  if ! $UI_TTY; then
+    for ((i = 0; i < count; i++)); do
+      if [ "${UI_MS[$i]}" -eq 1 ]; then reply="[x]"; else reply="[ ]"; fi
+      printf '    %s%d)%s %s %s\n' "$C_YELLOW" $((i + 1)) "$C_RESET" "$reply" "${UI_ML[$i]}"
+    done
+    read -r -p "    ${C_YELLOW}›${C_RESET} Números a cambiar, separados por espacio (Enter = dejar igual): " reply || { echo; reply=""; }
+    for i in $reply; do
+      if [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -ge 1 ] && [ "$i" -le "$count" ]; then
+        UI_MS[$((i - 1))]=$((1 - UI_MS[$((i - 1))]))
+      fi
+    done
+    return 0
+  fi
+  ui_cursor_hide
+  while true; do
+    ui_multi_draw "$sel" "$drawn" false "$count"
+    drawn=true
+    ui_key
+    case "$UI_KEY" in
+      up) sel=$(((sel + count - 1) % count)) ;;
+      down|tab) sel=$(((sel + 1) % count)) ;;
+      " ") UI_MS[$sel]=$((1 - UI_MS[$sel])) ;;
+      a|A) for ((i = 0; i < count; i++)); do UI_MS[$i]=1; done ;;
+      n|N) for ((i = 0; i < count; i++)); do UI_MS[$i]=0; done ;;
+      enter|eof) break ;;
+    esac
+  done
+  ui_multi_draw "$sel" true true "$count"
+  ui_cursor_show
+}

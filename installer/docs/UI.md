@@ -26,7 +26,7 @@ La barra lateral y el contenido están uno al lado del otro y no se superponen. 
 - La vista Terminal de Cambios ya no tiene barra de título propia.
 - El ancho de la barra lateral se redondea a píxeles enteros.
 
-## Radio de la ventana (Ajustes, Ctrl+4)
+## Radio de la ventana (Ajustes, Ctrl+5)
 
 | Valor | Resultado |
 | --- | --- |
@@ -54,8 +54,9 @@ Se guarda como `windowRadius` en `~/.config/nix-home-installer/settings.json`.
 | Atajo | Pestaña | Contenido |
 | --- | --- | --- |
 | Ctrl+1 | Paquetes | Buscar, probar y añadir |
-| Ctrl+2 | Cambios | Pasos, modo de aplicación, Resumen, Diff y Terminal (salida en vivo y comandos manuales) |
-| Ctrl+3 | Editor | Archivos `.nix` |
-| Ctrl+4 | Ajustes | Apariencia y carpeta de configuración |
+| Ctrl+2 | Módulos | Compositores, módulos opcionales y GPU (`ModulesPage.qml`) |
+| Ctrl+3 | Cambios | Pasos, modo de aplicación, Resumen, Diff y Terminal (salida en vivo y comandos manuales) |
+| Ctrl+4 | Editor | Archivos `.nix` |
+| Ctrl+5 | Ajustes | Apariencia y carpeta de configuración |
 
 La antigua pestaña Terminal se fusionó en Cambios: había dos pantallas con los mismos botones y la misma salida, y no quedaba claro cuál usar para instalar. Toda ejecución (validar, aplicar, probar, comandos manuales) comparte un único `Runner` y se muestra en la vista Terminal de Cambios; `showOutput()` en `Installer.qml` la abre desde cualquier lugar.

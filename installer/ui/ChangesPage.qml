@@ -378,7 +378,7 @@ Item {
                                         Text {
                                             Layout.fillWidth: true
                                             elide: Text.ElideMiddle
-                                            text: (modelData.action === "add" ? "Se añade en " : "Se quita de ") + modelData.file
+                                            text: modelData.kind === "module" ? (modelData.action === "add" ? "Se activa" : "Se desactiva") : modelData.kind === "gpu" ? "Cambia el controlador de vídeo" : (modelData.action === "add" ? "Se añade en " : "Se quita de ") + modelData.file
                                             color: Pal.textDim
                                             font.pixelSize: Pal.fs(11)
                                         }
@@ -391,7 +391,7 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         label: "Deshacer"
                                         enabled: !root.busy
-                                        onClicked: modelData.action === "add" ? root.app.removePackage(modelData.attr, modelData.file) : root.app.addPackage(modelData.attr, modelData.file)
+                                        onClicked: root.app.undoPending(modelData)
                                     }
                                 }
                             }

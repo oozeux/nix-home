@@ -28,8 +28,9 @@ Antes, la insignia «✔ en tu config» aparecía en cuanto el paquete se escrib
 
 1. **Paquetes**: buscar, elegir destino y pulsar *Probar sin instalar* o *Añadir a mi selección*.
 2. **Tu selección** (barra inferior): muestra los cambios pendientes y permite quitarlos uno a uno.
-3. **Cambios** (*Revisar y aplicar*): única pantalla para instalar. Estado paso a paso, elección del modo, resumen, diff y pestaña *Terminal* con la salida en vivo y una línea para comandos manuales.
-4. Si se eligió *al próximo arranque*, aparece un aviso con el botón *Reiniciar ahora*.
+3. **Módulos**: interruptores para compositores y módulos opcionales, y selector de GPU. Cada cambio aparece en *Tu selección* y en *Cambios* como pendiente, y *Deshacer* lo revierte (`undoPending` en `Installer.qml`).
+4. **Cambios** (*Revisar y aplicar*): única pantalla para instalar. Estado paso a paso, elección del modo, resumen, diff y pestaña *Terminal* con la salida en vivo y una línea para comandos manuales.
+5. Si se eligió *al próximo arranque*, aparece un aviso con el botón *Reiniciar ahora*.
 
 ## Cómo funciona por dentro
 
@@ -47,7 +48,7 @@ Antes, la insignia «✔ en tu config» aparecía en cuanto el paquete se escrib
 | `onRunFinished` | `Installer.qml` | Decide los mensajes y cuándo se acepta el cambio. Un modo nuevo debe decidir explícitamente si acepta; aceptar borra los snapshots y con ellos «Deshacer todo». |
 | Detección de contraseña incorrecta | `Installer.qml` | Es una expresión regular sobre la salida de `sudo` y depende del idioma. Si tu sistema usa otro idioma, añade su mensaje; si no, una contraseña mala se seguirá reutilizando. |
 | `activation_pending` | `main.rs` | Heurística: compara `/run/current-system` con el perfil `system`. Tras un `test` también da verdadero, por eso el aviso de reinicio solo se muestra sin cambios pendientes. Con specialisations o perfiles distintos puede dar falsos positivos. |
-| `pending_changes` y `find_lists` | `main.rs` | Leen los archivos como texto, no evalúan Nix. Solo ven `home.packages` y `environment.systemPackages`; un paquete activado con `programs.x.enable` no aparece. Si tus archivos usan otra forma, es el lugar a ampliar. |
+| `pending_changes` y `find_lists` | `main.rs` | Leen los archivos como texto, no evalúan Nix. Solo ven `environment.systemPackages` (y `home.packages` si algún día lo vuelves a usar); un paquete activado con `programs.x.enable` no aparece. Si tus archivos usan otra forma, es el lugar a ampliar. |
 | `fingerprint` | `main.rs` | Hash FNV simple, solo para invalidar validaciones. No sirve como medida de seguridad. |
 
 ## Cambiar la carpeta de configuración

@@ -161,19 +161,64 @@ stash_local() {
   fi
 }
 
+local_note_prefix() {
+  case "$1" in
+    *.nix|*.sh|*.conf|*.toml|.gitignore) printf '# ' ;;
+    *.qml|*.rs|*.js) printf '// ' ;;
+    *) printf '' ;;
+  esac
+}
+
+append_local_note() {
+  local f="$1" prefix hunk
+  prefix="$(local_note_prefix "$f")"
+  if [ -z "$prefix" ] || [ ! -f "$REPO/$f" ]; then return 1; fi
+  hunk="$(git -C "$REPO" diff --no-color --unified=1 "stash@{0}^1" "stash@{0}" -- "$f" 2>/dev/null \
+    | sed -e '/^diff --git/d;/^index /d;/^--- /d;/^+++ /d' || true)"
+  if [ -z "$hunk" ]; then return 1; fi
+  {
+    printf '\n%s── Cambios locales (nix-home-update %s) ──\n' "$prefix" "$STAMP"
+    printf '%sNo se pudieron mezclar con la versión nueva. Siguen en el stash y en:\n' "$prefix"
+    printf '%s%s\n' "$prefix" "$BACKUP_DIR/$f.local-$STAMP"
+    printf '%s\n' "$hunk" | sed "s|^|$prefix|"
+  } >> "$REPO/$f"
+}
+
+resolve_conflicts_as_notes() {
+  local f files=()
+  mapfile -t files < <(git -C "$REPO" diff --name-only --diff-filter=U)
+  if [ "${#files[@]}" -eq 0 ]; then
+    ui_more "Git no pudo aplicar el stash (¿archivos sin seguimiento en el camino?)."
+  fi
+  for f in "${files[@]}"; do
+    mkdir -p "$BACKUP_DIR/$(dirname "$f")"
+    git -C "$REPO" show "stash@{0}:$f" > "$BACKUP_DIR/$f.local-$STAMP" 2>/dev/null || true
+    if git -C "$REPO" cat-file -e "HEAD:$f" 2>/dev/null; then
+      git -C "$REPO" checkout HEAD -- "$f"
+    else
+      git -C "$REPO" rm -q --cached -- "$f" 2>/dev/null || true
+      rm -f "$REPO/$f"
+    fi
+    if append_local_note "$f"; then
+      ui_more "$f: se quedó la versión nueva; tus cambios van como comentario al final"
+    else
+      ui_more "$f: se quedó la versión nueva; tu versión está en $BACKUP_DIR/$f.local-$STAMP"
+    fi
+  done
+  git -C "$REPO" reset -q 2>/dev/null || true
+}
+
 unstash_local() {
   if ! $STASHED; then return 0; fi
-  if git -C "$REPO" stash pop --quiet; then
+  if git -C "$REPO" stash pop --quiet >/dev/null 2>&1; then
     ui_ok "Tus cambios locales se volvieron a aplicar"
   else
-    git -C "$REPO" reset --hard --quiet HEAD
     STASH_KEPT=true
-    ui_warn "Tus cambios locales chocan con la actualización."
-    ui_more "El repositorio quedó limpio en la versión nueva; no se perdió nada,"
-    ui_more "tus cambios siguen en el stash. Más abajo se reaplican tu usuario,"
-    ui_more "equipo y hardware. Lo demás revísalo a mano:"
-    ui_more "  git -C $REPO stash show -p"
-    ui_more "  git -C $REPO stash pop"
+    ui_warn "Algunos cambios locales chocan con la actualización."
+    ui_more "Los archivos con choque quedan limpios (sin marcas <<<<<<<):"
+    resolve_conflicts_as_notes
+    ui_more "Tus cambios completos siguen en el stash: git -C $REPO stash show -p"
+    ui_more "Más abajo se reaplican tu usuario, equipo, hardware y módulos."
   fi
   STASHED=false
 }
@@ -246,6 +291,32 @@ reapply_assign() {
   fi
 }
 
+reapply_modules() {
+  local id saved cur def changes=()
+  for id in $(mod_ids); do
+    saved="$(state_get "mod_$id")"
+    cur="$(mod_state "$id")"
+    def="$(mod_default "$id")"
+    if [ -z "$saved" ] || [ "$cur" = "missing" ] || [ "$saved" = "$cur" ]; then continue; fi
+    if $STASH_KEPT || [ "$cur" = "$def" ]; then changes+=("$id=$saved"); fi
+  done
+  if [ "${#changes[@]}" -gt 0 ]; then apply_modules "${changes[@]}"; fi
+}
+
+notify_new_modules() {
+  local id news=()
+  if [ ! -f "$STATE_FILE" ]; then return 0; fi
+  for id in $(mod_ids); do
+    if [ "$(mod_state "$id")" != "missing" ] && [ -z "$(state_get "mod_$id")" ]; then
+      news+=("$(mod_label "$id")")
+    fi
+  done
+  if [ "${#news[@]}" -gt 0 ] && grep -q '^mod_' "$STATE_FILE"; then
+    ui_info "Módulos opcionales nuevos: $(IFS=,; echo "${news[*]}" | sed 's/,/, /g')"
+    ui_more "Actívalos con: ./install-nix-home.sh --modules"
+  fi
+}
+
 reapply_identity() {
   local saved f leftover=false
 
@@ -260,10 +331,10 @@ reapply_identity() {
     if $leftover; then apply_user "$ORIG_USER" "$saved"; fi
   fi
 
-  reapply_assign modules/users.nix description "el nombre visible" "$(cur_desc)" "$ORIG_DESC" "$(state_get desc)"
-  reapply_assign modules/networking.nix time.timeZone "la zona horaria" "$(cur_tz)" "$ORIG_TZ" "$(state_get tz)"
-  reapply_assign modules/networking.nix i18n.defaultLocale "el idioma" "$(cur_locale)" "$ORIG_LOCALE" "$(state_get locale)"
-  reapply_assign modules/networking.nix layout "el teclado" "$(cur_kb)" "$ORIG_KB" "$(state_get kb)"
+  reapply_assign modules/core/users.nix description "el nombre visible" "$(cur_desc)" "$ORIG_DESC" "$(state_get desc)"
+  reapply_assign modules/core/locale.nix time.timeZone "la zona horaria" "$(cur_tz)" "$ORIG_TZ" "$(state_get tz)"
+  reapply_assign modules/core/locale.nix i18n.defaultLocale "el idioma" "$(cur_locale)" "$ORIG_LOCALE" "$(state_get locale)"
+  reapply_assign modules/core/locale.nix layout "el teclado" "$(cur_kb)" "$ORIG_KB" "$(state_get kb)"
 
   saved="$(state_get host)"
   if should_reapply "$(cur_host)" "$ORIG_HOST" "$saved" || should_reapply "$(cur_flake)" "$ORIG_HOST" "$saved"; then
@@ -277,6 +348,9 @@ reapply_identity() {
     esac
   fi
 
+  reapply_modules
+  notify_new_modules
+
   if ! $EDITED; then ui_ok "Tus valores ya están en su sitio"; fi
   save_state
 }
@@ -285,7 +359,7 @@ reapply_identity() {
 update_flake() {
   if ! $DEPS; then
     if ! ask_yes_no "¿Actualizar también las dependencias del flake (nix flake update)?" n \
-      "Trae versiones nuevas de nixpkgs, Home Manager, Hyprland, etc." \
+      "Trae versiones nuevas de nixpkgs, Hyprland, etc." \
       "Tarda más y puede cambiar mucho; si algo falla, flake.lock se puede restaurar."; then
       return 0
     fi

@@ -50,6 +50,10 @@ save_state() {
   state_set locale "$(cur_locale)"
   state_set kb "$(cur_kb)"
   state_set gpu "$(cur_gpu)"
+  local id
+  for id in $(mod_ids); do
+    if [ "$(mod_state "$id")" != "missing" ]; then state_set "mod_$id" "$(mod_state "$id")"; fi
+  done
 }
 
 # ── Sudo ──
@@ -69,19 +73,21 @@ nix_value() {
   { sed -n "s/^[[:space:]]*$2 = \"\\(.*\\)\";.*/\\1/p" "$REPO/$1" 2>/dev/null | head -n1; } || true
 }
 
-cur_user() { nix_value home/default.nix 'home\.username'; }
-cur_desc() { nix_value modules/users.nix 'description'; }
-cur_host() { nix_value modules/networking.nix 'networking\.hostName'; }
-cur_tz() { nix_value modules/networking.nix 'time\.timeZone'; }
-cur_locale() { nix_value modules/networking.nix 'i18n\.defaultLocale'; }
-cur_kb() { nix_value modules/networking.nix 'layout'; }
+cur_user() {
+  { sed -n 's/^[[:space:]]*users\.users\.\([A-Za-z0-9_-]*\) = {.*/\1/p' "$REPO/modules/core/users.nix" 2>/dev/null | head -n1; } || true
+}
+cur_desc() { nix_value modules/core/users.nix 'description'; }
+cur_host() { nix_value modules/core/networking.nix 'networking\.hostName'; }
+cur_tz() { nix_value modules/core/locale.nix 'time\.timeZone'; }
+cur_locale() { nix_value modules/core/locale.nix 'i18n\.defaultLocale'; }
+cur_kb() { nix_value modules/core/locale.nix 'layout'; }
 
 cur_flake() {
   { sed -n 's/^[[:space:]]*nixosConfigurations\.\([A-Za-z0-9_-]*\) =.*/\1/p' "$REPO/flake.nix" 2>/dev/null | head -n1; } || true
 }
 
 gpu_enabled() {
-  grep -qE "^[[:space:]]*\./modules/$1\.nix" "$REPO/configuration.nix" 2>/dev/null
+  grep -qE "^[[:space:]]*\./modules/hardware/gpu/$1\.nix" "$REPO/configuration.nix" 2>/dev/null
 }
 
 cur_gpu() {
@@ -93,6 +99,194 @@ cur_gpu() {
   elif $a; then echo amd
   else echo none
   fi
+}
+
+# ── Módulos opcionales ──
+mod_conf() { printf '%s' "$REPO/scripts/modules.conf"; }
+
+mod_ids() {
+  { awk -F'|' 'NF >= 6 && $1 !~ /^#/ { print $2 }' "$(mod_conf)" 2>/dev/null; } || true
+}
+
+mod_field() {
+  { awk -F'|' -v id="$1" -v c="$2" 'NF >= 6 && $2 == id { print $c; exit }' "$(mod_conf)" 2>/dev/null; } || true
+}
+
+mod_group() { mod_field "$1" 1; }
+mod_on_path() { mod_field "$1" 3; }
+mod_default() { mod_field "$1" 4; }
+mod_label() { mod_field "$1" 5; }
+mod_desc() { mod_field "$1" 6; }
+mod_input() { mod_field "$1" 7; }
+
+mod_off_path() {
+  local p
+  p="$(mod_on_path "$1")"
+  printf '%s/_%s' "$(dirname "$p")" "$(basename "$p")"
+}
+
+mod_state() {
+  local on off
+  on="$(mod_on_path "$1")"
+  off="$(mod_off_path "$1")"
+  if [ -f "$REPO/$on" ]; then echo on
+  elif [ -f "$REPO/$off" ]; then echo off
+  else echo missing
+  fi
+}
+
+mod_input_state() {
+  if grep -qE "^[[:space:]]*$1[[:space:]]*=[[:space:]]*\{" "$REPO/flake.nix" 2>/dev/null; then echo on
+  elif grep -qE "^[[:space:]]*#+[[:space:]]*$1[[:space:]]*=[[:space:]]*\{" "$REPO/flake.nix" 2>/dev/null; then echo off
+  else echo missing
+  fi
+}
+
+mod_group_label() {
+  case "$1" in
+    compositor) echo "Compositor" ;;
+    desktop) echo "Escritorio" ;;
+    services) echo "Servicio" ;;
+    development) echo "Desarrollo" ;;
+    gaming) echo "Gaming" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+mod_move() {
+  local from="$1" to="$2"
+  backup_file "$from"
+  mkdir -p "$(dirname "$REPO/$to")"
+  if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    if ! git -C "$REPO" mv -f -- "$from" "$to" 2>/dev/null; then
+      mv -f "$REPO/$from" "$REPO/$to"
+      git -C "$REPO" add -A -- "$to" 2>/dev/null || true
+      git -C "$REPO" add -A -- "$from" 2>/dev/null || true
+    fi
+  else
+    mv -f "$REPO/$from" "$REPO/$to"
+  fi
+}
+
+flake_input_expr() {
+  awk -v name="$1" -v mode="$2" '
+    function indent(l) { match(l, /^[[:space:]]*/); return substr(l, 1, RLENGTH) }
+    {
+      line = $0
+      if (!inblk && line ~ ("^[[:space:]]*#*[[:space:]]*" name "[[:space:]]*=[[:space:]]*\\{")) inblk = 1
+      if (inblk) {
+        if (mode == "off" && line !~ /^[[:space:]]*#/ && line !~ /^[[:space:]]*$/) {
+          line = indent(line) "# " substr(line, length(indent(line)) + 1)
+        } else if (mode == "on" && line ~ /^[[:space:]]*#/) {
+          sub(/#[[:space:]]?/, "", line)
+        }
+        print line
+        if ($0 ~ /^[[:space:]]*#*[[:space:]]*\};?[[:space:]]*$/) inblk = 0
+        next
+      }
+      print line
+    }' "$REPO/flake.nix"
+}
+
+flake_input_set() {
+  local input="$1" want="$2" tmp
+  if [ "$(mod_input_state "$input")" = "missing" ]; then
+    ui_warn "No encontré el input '$input' en flake.nix; revísalo a mano."
+    return 0
+  fi
+  if [ "$(mod_input_state "$input")" = "$want" ]; then return 0; fi
+  tmp="$(mktemp)"
+  flake_input_expr "$input" "$want" > "$tmp"
+  backup_file flake.nix
+  cat "$tmp" > "$REPO/flake.nix"
+  rm -f "$tmp"
+}
+
+mod_set() {
+  local id="$1" want="$2" on off input
+  on="$(mod_on_path "$id")"
+  off="$(mod_off_path "$id")"
+  input="$(mod_input "$id")"
+  if [ "$want" = "on" ]; then
+    if [ -f "$REPO/$off" ] && [ -f "$REPO/$on" ]; then
+      backup_file "$off"
+      rm -f "$REPO/$off"
+      git -C "$REPO" add -A -- "$off" 2>/dev/null || true
+    elif [ -f "$REPO/$off" ]; then
+      mod_move "$off" "$on"
+    fi
+  else
+    if [ -f "$REPO/$on" ] && [ -f "$REPO/$off" ]; then
+      backup_file "$off"
+      rm -f "$REPO/$off"
+    fi
+    if [ -f "$REPO/$on" ]; then mod_move "$on" "$off"; fi
+  fi
+  if [ -n "$input" ]; then flake_input_set "$input" "$want"; fi
+}
+
+mod_plan_line() {
+  local id="$1" want="$2" label input
+  label="$(mod_label "$id")"
+  input="$(mod_input "$id")"
+  if [ "$want" = "on" ]; then
+    ui_more "+ Activar $label: $(mod_off_path "$id") -> $(mod_on_path "$id")"
+    if [ -n "$input" ]; then ui_more "    flake.nix: se descomenta el input '$input'"; fi
+  else
+    ui_more "- Desactivar $label: $(mod_on_path "$id") -> $(mod_off_path "$id")"
+    if [ -n "$input" ]; then ui_more "    flake.nix: se comenta el input '$input'"; fi
+  fi
+}
+
+apply_modules() {
+  local id want ids=() wants=()
+  while [ "$#" -gt 0 ]; do
+    ids+=("${1%%=*}")
+    wants+=("${1#*=}")
+    shift
+  done
+  if [ "${#ids[@]}" -eq 0 ]; then
+    ui_ok "Los módulos ya están como los quieres"
+    return 0
+  fi
+  ui_info "Cambios en módulos:"
+  for i in "${!ids[@]}"; do mod_plan_line "${ids[$i]}" "${wants[$i]}"; done
+  if ask_yes_no "¿Aplicar estos cambios de módulos?" y \
+    "Los archivos se renombran con git mv (activo = sin guion bajo)." \
+    "Los originales se guardan en $BACKUP_DIR."; then
+    for i in "${!ids[@]}"; do
+      mod_set "${ids[$i]}" "${wants[$i]}"
+      ui_ok "$(mod_label "${ids[$i]}"): ${wants[$i]}"
+    done
+    EDITED=true
+  else
+    ui_more "Omitido."
+  fi
+}
+
+modules_summary() {
+  local id out=()
+  for id in $(mod_ids); do
+    if [ "$(mod_state "$id")" = "on" ]; then out+=("$(mod_label "$id")"); fi
+  done
+  if [ "${#out[@]}" -eq 0 ]; then echo "ninguno"; else (IFS=,; echo "${out[*]}" | sed 's/,/, /g'); fi
+}
+
+conflict_marker_files() {
+  local f
+  while IFS= read -r f; do
+    if grep -qE '^(<<<<<<<|>>>>>>>)( |$)' "$REPO/$f" 2>/dev/null; then echo "$f"; fi
+  done < <(nix_files; (cd "$REPO" && ls scripts/*.sh *.sh 2>/dev/null))
+}
+
+guard_conflict_markers() {
+  local bad
+  bad="$(conflict_marker_files)"
+  if [ -z "$bad" ]; then return 0; fi
+  ui_err "Hay marcas de conflicto de git en estos archivos:"
+  printf '%s\n' "$bad" | sed 's/^/      /'
+  ui_more "Edítalos o restaura la versión limpia: git -C $REPO checkout -- <archivo>"
+  return 1
 }
 
 # ── Detección del equipo ──
@@ -262,15 +456,15 @@ apply_user_all() {
 apply_host() {
   local new="$1" rep
   rep="$(esc_rep "$new")"
-  edit_add modules/networking.nix "s/^([[:space:]]*networking\\.hostName = \")[^\"]*(\";)/\\1${rep}\\2/"
+  edit_add modules/core/networking.nix "s/^([[:space:]]*networking\\.hostName = \")[^\"]*(\";)/\\1${rep}\\2/"
   edit_add flake.nix "s/^([[:space:]]*nixosConfigurations\\.)[A-Za-z0-9_-]+( =)/\\1${rep}\\2/"
   edit_run "¿Usar '$new' como nombre del equipo?" \
     "Cambia networking.hostName y nixosConfigurations en flake.nix." \
     "Los comandos de compilación usarán .#$new"
 }
 
-expr_enable() { echo "s/^([[:space:]]*)#[[:space:]]*(\\.\\/modules\\/$1\\.nix)/\\1\\2/"; }
-expr_disable() { echo "s/^([[:space:]]*)(\\.\\/modules\\/$1\\.nix)/\\1#\\2/"; }
+expr_enable() { echo "s/^([[:space:]]*)#[[:space:]]*(\\.\\/modules\\/hardware\\/gpu\\/$1\\.nix)/\\1\\2/"; }
+expr_disable() { echo "s/^([[:space:]]*)(\\.\\/modules\\/hardware\\/gpu\\/$1\\.nix)/\\1#\\2/"; }
 
 apply_gpu() {
   local want="$1" label
@@ -278,17 +472,17 @@ apply_gpu() {
     nvidia)
       label="NVIDIA"
       edit_add configuration.nix "$(expr_enable nvidia);$(expr_disable amdgpu)"
-      edit_add modules/programs/obs.nix 's/^([[:space:]]*cudaSupport = )false;/\1true;/'
+      edit_add modules/apps/media/obs.nix 's/^([[:space:]]*cudaSupport = )false;/\1true;/'
       ;;
     amd)
       label="AMD"
       edit_add configuration.nix "$(expr_enable amdgpu);$(expr_disable nvidia)"
-      edit_add modules/programs/obs.nix 's/^([[:space:]]*cudaSupport = )true;/\1false;/'
+      edit_add modules/apps/media/obs.nix 's/^([[:space:]]*cudaSupport = )true;/\1false;/'
       ;;
     *)
       label="Intel u otra"
       edit_add configuration.nix "$(expr_disable nvidia);$(expr_disable amdgpu)"
-      edit_add modules/programs/obs.nix 's/^([[:space:]]*cudaSupport = )true;/\1false;/'
+      edit_add modules/apps/media/obs.nix 's/^([[:space:]]*cudaSupport = )true;/\1false;/'
       ;;
   esac
   edit_run "¿Configurar la GPU como $label?" \
@@ -299,6 +493,9 @@ apply_gpu() {
 git_register_new() {
   local files=() f
   if ! git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then return 0; fi
+  mapfile -t files < <(git -C "$REPO" ls-files --deleted)
+  if [ "${#files[@]}" -gt 0 ]; then git -C "$REPO" rm -q --cached -- "${files[@]}" 2>/dev/null || true; fi
+  files=()
   mapfile -t files < <(git -C "$REPO" ls-files --others --exclude-standard)
   if [ "${#files[@]}" -eq 0 ]; then return 0; fi
   ui_info "Archivos nuevos que los flakes no ven hasta registrarlos en git:"
@@ -326,6 +523,10 @@ rebuild_flow() {
   if [ -z "$(cur_flake)" ]; then
     ui_err "No se encontró nixosConfigurations en flake.nix."
     FAILED+=("flake (sin nixosConfigurations)")
+    return 1
+  fi
+  if ! guard_conflict_markers; then
+    FAILED+=("marcas de conflicto en el repositorio")
     return 1
   fi
   git_register_new

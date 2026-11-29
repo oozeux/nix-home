@@ -35,8 +35,8 @@ Item {
             if ((c.keywords ?? []).some(k => hay.indexOf(k.toLowerCase()) >= 0)) return c.file
         }
         if (root.target !== "" && root.targetFiles.indexOf(root.target) >= 0) return root.target
-        const home = app.targets.find(t => t.kind === "home")
-        return home ? home.file : (root.targetFiles[0] ?? "")
+        const fallback = app.targets.find(t => t.file === "modules/apps/system-tools.nix")
+        return fallback ? fallback.file : (root.targetFiles[0] ?? "")
     }
 
     function statusOf(attr) {
@@ -648,7 +648,7 @@ Item {
                         icon: "▶"
                         label: root.narrow ? "Aplicar (" + root.app.pending.length + ")" : "Revisar y aplicar (" + root.app.pending.length + ")"
                         enabled: root.app.pending.length > 0
-                        onClicked: root.app.tab = 1
+                        onClicked: root.app.tab = 2
                     }
                 }
 
@@ -691,7 +691,7 @@ Item {
                                             anchors.fill: parent
                                             anchors.margins: -6
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: modelData.action === "add" ? root.app.removePackage(modelData.attr, modelData.file) : root.app.addPackage(modelData.attr, modelData.file)
+                                            onClicked: root.app.undoPending(modelData)
                                         }
                                     }
                                 }
