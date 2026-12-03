@@ -39,7 +39,7 @@
     alsa-lib
     libpulseaudio
 
-    # Runtime básico
+    # Runtime básico 
     glib
     libva
     fontconfig

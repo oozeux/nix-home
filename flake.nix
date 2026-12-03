@@ -5,17 +5,9 @@
     # ==========================================================================
     # NIXPKGS
     # ==========================================================================
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
-
-    # ==========================================================================
-    # MILLENNIUM
-    # ==========================================================================
-    # millennium = {
-    #  url = "github:SteamClientHomebrew/Millennium?dir=packages/nix";
-    #   inputs.nixpkgs.follows = "nixpkgs";
-    # };
 
     # ==========================================================================
     # TwintailLauncher
@@ -89,12 +81,11 @@
       };
 
       modules = [
-        #{
-        #  nixpkgs.hostPlatform = "x86_64-linux";
-        #  nixpkgs.overlays = [
-        #    inputs.millennium.overlays.default
-        #  ];
-        #}
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            inputs.ooze-files.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+        })
         ./configuration.nix
       ];
     };

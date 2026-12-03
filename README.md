@@ -40,6 +40,7 @@ Requisitos:
 ```bash
 git clone https://github.com/oozeux/nix-home.git ~/nix-home
 cd ~/nix-home
+chmod +x install-nix-home.sh
 ./install-nix-home.sh
 ```
 
@@ -75,6 +76,7 @@ respuestas sugeridas y nunca aplica el sistema.
 
 ```bash
 cd ~/nix-home
+chmod +x update-nix-home.sh
 ./update-nix-home.sh
 ```
 

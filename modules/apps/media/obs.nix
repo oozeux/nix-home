@@ -14,9 +14,9 @@
     };
 
     # Instalar plugins
-    plugins = with pkgs.obs-studio-plugins; [
-      obs-multi-rtmp
-      obs-vertical-canvas
-    ];
+    # plugins = with pkgs.obs-studio-plugins; [
+    #   obs-multi-rtmp
+    #   obs-vertical-canvas
+    # ];
   };
 }

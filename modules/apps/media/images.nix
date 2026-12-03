@@ -5,8 +5,8 @@
     # Images
     nomacs
     imagemagick
-    inkscape-with-extensions
-    gimp
+    # inkscape-with-extensions
+    # gimp
     #krita
 
     # Metadata

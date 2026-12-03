@@ -9,6 +9,8 @@
     #python314Packages.pandas
     python314Packages.pip
     python314Packages.pyside6
+    python3Packages.matplotlib
+    (pkgs.python3.withPackages (ps: [ ps.matplotlib ]))
 
     # PHP
     php
