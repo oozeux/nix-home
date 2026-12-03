@@ -51,7 +51,10 @@
       url = "github:oozeux/oozelogin";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-
+    ooze-files = {
+      url = "github:oozeux/ooze-files";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # ==========================================================================
     # MANGOWM
     # ==========================================================================
@@ -81,11 +84,11 @@
       };
 
       modules = [
-        ({ pkgs, ... }: {
-          environment.systemPackages = [
-            inputs.ooze-files.packages.${pkgs.stdenv.hostPlatform.system}.default
-          ];
-        })
+        # ({ pkgs, ... }: {
+        #   environment.systemPackages = [
+        #     inputs.ooze-files.packages.${pkgs.stdenv.hostPlatform.system}.default
+        #   ];
+        # })
         ./configuration.nix
       ];
     };
