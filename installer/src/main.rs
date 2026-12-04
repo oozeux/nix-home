@@ -562,6 +562,9 @@ fn pending_changes(repo: &Path) -> Vec<Pend> {
     if let Some((before, now)) = gpu_change(repo) {
         out.push(pend(format!("GPU: {before} → {now}"), "configuration.nix".into(), "add", "gpu", before));
     }
+    if let Some((before, now)) = release_change(repo) {
+        out.push(pend(format!("NixOS: {before} → {now}"), "flake.nix".into(), "add", "release", before));
+    }
     out
 }
 
@@ -1048,10 +1051,123 @@ fn cmd_gpu_set(repo: &Path, want: &str) {
     emit(true, J::Obj(vec![("gpu", s(want))]), None)
 }
 
+// ───────────────────────── Versión de NixOS ─────────────────────────
+
+const REL_PREFIX: &str = "NixOS/nixpkgs/nixos-";
+
+fn valid_release(v: &str) -> bool {
+    let b = v.as_bytes();
+    b.len() == 5
+        && b[0].is_ascii_digit()
+        && b[1].is_ascii_digit()
+        && b[2] == b'.'
+        && (&v[3..] == "05" || &v[3..] == "11")
+}
+
+fn release_lines(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    text.lines().enumerate().filter_map(|(i, l)| {
+        if l.trim_start().starts_with('#') {
+            return None;
+        }
+        let p = l.find(REL_PREFIX)? + REL_PREFIX.len();
+        let v = l.get(p..p + 5)?;
+        valid_release(v).then_some((i, p))
+    })
+}
+
+fn release_of(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    release_lines(text)
+        .next()
+        .map(|(i, p)| lines[i][p..p + 5].to_string())
+        .unwrap_or_default()
+}
+
+fn release_input(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    release_lines(text)
+        .next()
+        .and_then(|(i, _)| lines[i].trim_start().split_once(".url").map(|(n, _)| n.trim().to_string()))
+        .filter(|n| is_ident(n))
+        .unwrap_or_else(|| "nixpkgs".into())
+}
+
+fn release_next(v: &str) -> String {
+    let year: u32 = v.get(..2).and_then(|y| y.parse().ok()).unwrap_or(26);
+    if v.ends_with("05") {
+        format!("{year:02}.11")
+    } else {
+        format!("{:02}.05", year + 1)
+    }
+}
+
+fn release_replace(text: &str, v: &str) -> String {
+    let trailing_nl = text.ends_with('\n');
+    let hits: Vec<(usize, usize)> = release_lines(text).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| match hits.iter().find(|(n, _)| *n == i) {
+            Some((_, p)) => format!("{}{}{}", &l[..*p], v, &l[*p + 5..]),
+            None => l.to_string(),
+        })
+        .collect();
+    let mut o = lines.join("\n");
+    if trailing_nl {
+        o.push('\n');
+    }
+    o
+}
+
+fn release_change(repo: &Path) -> Option<(String, String)> {
+    let before = release_of(&fs::read_to_string(snap_path(repo, "flake.nix")).ok()?);
+    let now = release_of(&fs::read_to_string(repo.join("flake.nix")).ok()?);
+    (!before.is_empty() && before != now).then_some((before, now))
+}
+
+fn cmd_release(repo: &Path) {
+    let text = fs::read_to_string(repo.join("flake.nix")).unwrap_or_default();
+    let cur = release_of(&text);
+    let next = if cur.is_empty() { String::new() } else { release_next(&cur) };
+    emit(
+        true,
+        J::Obj(vec![
+            ("release", s(cur)),
+            ("next", s(next)),
+            ("input", s(release_input(&text))),
+        ]),
+        None,
+    );
+}
+
+fn cmd_release_set(repo: &Path, want: &str) {
+    if !valid_release(want) {
+        return fail("Versión no válida. Usa el formato AA.05 o AA.11 (por ejemplo 26.11).");
+    }
+    let text = match fs::read_to_string(repo.join("flake.nix")) {
+        Ok(t) => t,
+        Err(e) => return fail(e.to_string()),
+    };
+    if release_of(&text).is_empty() {
+        return fail("No encontré el input de nixpkgs con formato NixOS/nixpkgs/nixos-AA.MM en flake.nix.");
+    }
+    let next = release_replace(&text, want);
+    let input = release_input(&text);
+    if next != text {
+        if let Err(e) = snapshot(repo, "flake.nix") {
+            return fail(e);
+        }
+        if let Err(e) = write_atomic(&repo.join("flake.nix"), &next) {
+            return fail(e);
+        }
+    }
+    emit(true, J::Obj(vec![("release", s(want)), ("input", s(input))]), None)
+}
+
 fn print_help() {
     eprintln!(
         "nix-home-installer — backend del instalador\n\n\
-Uso:\n  nix-home-installer status [repo]\n  nix-home-installer targets [repo]\n  nix-home-installer files [repo]\n  nix-home-installer add <repo> <archivo.nix> <attr>\n  nix-home-installer remove <repo> <archivo.nix> <attr>\n  nix-home-installer snapshot <repo> <archivo.nix>\n  nix-home-installer modules [repo]\n  nix-home-installer module-set <repo> <id> on|off\n  nix-home-installer gpu [repo]\n  nix-home-installer gpu-set <repo> nvidia|amd|none\n  nix-home-installer diff [repo]\n  nix-home-installer revert [repo]\n  nix-home-installer accept [repo]\n\nTodas las respuestas son JSON en una línea: {{ok, data, error}}."
+Uso:\n  nix-home-installer status [repo]\n  nix-home-installer targets [repo]\n  nix-home-installer files [repo]\n  nix-home-installer add <repo> <archivo.nix> <attr>\n  nix-home-installer remove <repo> <archivo.nix> <attr>\n  nix-home-installer snapshot <repo> <archivo.nix>\n  nix-home-installer modules [repo]\n  nix-home-installer module-set <repo> <id> on|off\n  nix-home-installer gpu [repo]\n  nix-home-installer gpu-set <repo> nvidia|amd|none\n  nix-home-installer release [repo]\n  nix-home-installer release-set <repo> AA.05|AA.11\n  nix-home-installer diff [repo]\n  nix-home-installer revert [repo]\n  nix-home-installer accept [repo]\n\nTodas las respuestas son JSON en una línea: {{ok, data, error}}."
     );
 }
 
@@ -1079,6 +1195,11 @@ fn main() {
         "gpu-set" => match args.get(2) {
             Some(v) => cmd_gpu_set(&repo, v),
             None => fail("Uso: gpu-set <repo> nvidia|amd|none"),
+        },
+        "release" => cmd_release(&repo),
+        "release-set" => match args.get(2) {
+            Some(v) => cmd_release_set(&repo, v),
+            None => fail("Uso: release-set <repo> AA.05|AA.11"),
         },
         "revert" => cmd_revert(&repo),
         "accept" => cmd_accept(&repo),
@@ -1230,6 +1351,33 @@ mod tests {
         cmd_revert(&repo);
         assert!(repo.join("modules/_mango.nix").is_file() && repo.join("modules/svc.nix").is_file());
         assert_eq!(flake_input_state(&fs::read_to_string(repo.join("flake.nix")).unwrap(), "mangowm"), Some(false));
+        assert!(pending_changes(&repo).is_empty());
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn release_edit() {
+        let f = "  inputs = {\n    nixpkgs.url = \"github:NixOS/nixpkgs/nixos-26.05\";\n    # old.url = \"github:NixOS/nixpkgs/nixos-25.11\";\n    nixpkgs-unstable.url = \"github:NixOS/nixpkgs/nixos-unstable\";\n  };\n";
+        assert_eq!(release_of(f), "26.05");
+        assert_eq!(release_input(f), "nixpkgs");
+        assert_eq!(release_next("26.05"), "26.11");
+        assert_eq!(release_next("26.11"), "27.05");
+        let n = release_replace(f, "26.11");
+        assert_eq!(release_of(&n), "26.11");
+        assert!(n.contains("nixos-25.11") && n.contains("nixos-unstable") && n.ends_with("};\n"));
+        assert!(valid_release("26.11") && !valid_release("26.12") && !valid_release("26.1"));
+    }
+
+    #[test]
+    fn release_pending() {
+        let repo = temp_repo("rel");
+        fs::write(repo.join("flake.nix"), "nixpkgs.url = \"github:NixOS/nixpkgs/nixos-26.05\";\n").unwrap();
+        fs::write(repo.join("configuration.nix"), "{}").unwrap();
+        cmd_release_set(&repo, "26.11");
+        let p = pending_changes(&repo);
+        assert_eq!(p.iter().filter(|x| x.kind == "release" && x.id == "26.05").count(), 1);
+        cmd_revert(&repo);
+        assert_eq!(release_of(&fs::read_to_string(repo.join("flake.nix")).unwrap()), "26.05");
         assert!(pending_changes(&repo).is_empty());
         let _ = fs::remove_dir_all(&repo);
     }

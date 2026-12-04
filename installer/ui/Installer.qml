@@ -31,6 +31,10 @@ FloatingWindow {
     property string resultText: ""
     property var modules: []
     property string gpu: "none"
+    property string release: ""
+    property string releaseNext: ""
+    property string pendingRelease: ""
+    property string pendingReleaseMode: "switch"
     property var targets: []
     property var inConfig: ({})
     property var allFiles: []
@@ -99,6 +103,7 @@ FloatingWindow {
             })
             backend.call("modules", [], m => { if (m.ok) win.modules = m.data })
             backend.call("gpu", [], g => { if (g.ok) win.gpu = g.data.gpu })
+            backend.call("release", [], r => { if (r.ok) { win.release = r.data.release; win.releaseNext = r.data.next } })
             backend.call("files", [], f => { if (f.ok) win.allFiles = f.data })
             backend.call("diff", [], d => { if (d.ok) win.diffText = d.data })
         })
@@ -169,8 +174,38 @@ FloatingWindow {
         })
     }
 
+    function setRelease(version) {
+        win.resetResult()
+        backend.call("release-set", [version], res => {
+            if (res.ok) win.toast("NixOS: " + version)
+            else win.toast(res.error, false)
+            win.refresh()
+        })
+    }
+
+    function upgradeRelease(version, mode) {
+        if (!win.repoReady) { win.toast("Repositorio no detectado todavía.", false); return }
+        if (runner.running) { win.toast("Ya hay un comando en ejecución.", false); return }
+        if (runner.sudoPassword === "") {
+            win.pendingStep = "release"
+            win.pendingRelease = version
+            win.pendingReleaseMode = mode
+            pwDialog.open()
+            return
+        }
+        win.resetResult()
+        backend.call("release-set", [version], res => {
+            if (!res.ok) { win.toast(res.error, false); return }
+            const script = 'nix flake update "$INPUT" --flake "$REPO" || { echo "##NH:invalid"; exit 1; }\n' + win.stepScript(mode)
+            const title = "Cambiar a NixOS " + version + " y reconstruir (" + mode + ")"
+            if (win.launch(mode, title, script, { "STEP": mode, "INPUT": res.data.input })) win.showOutput()
+            win.refresh()
+        })
+    }
+
     function undoPending(p) {
-        if (p.kind === "module") win.setModule(p.id, p.action !== "add")
+        if (p.kind === "release") win.setRelease(p.id)
+        else if (p.kind === "module") win.setModule(p.id, p.action !== "add")
         else if (p.kind === "gpu") win.setGpu(p.id)
         else if (p.action === "add") win.removePackage(p.attr, p.file)
         else win.addPackage(p.attr, p.file)
@@ -640,6 +675,7 @@ FloatingWindow {
                                         const s = win.pendingStep
                                         win.pendingStep = ""
                                         if (s === "reboot") win.rebootNow()
+                                        else if (s === "release") win.upgradeRelease(win.pendingRelease, win.pendingReleaseMode)
                                         else if (s !== "") win.runStep(s)
                                     }
                                 }

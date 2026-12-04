@@ -19,6 +19,14 @@ Item {
         { id: "none", label: "Ninguna" }
     ]
 
+    readonly property var modeOptions: [
+        { id: "switch", label: "Aplicar ahora" },
+        { id: "boot", label: "Al arrancar" },
+        { id: "test", label: "Probar" }
+    ]
+    readonly property bool versionOk: /^\d{2}\.(05|11)$/.test(newVersion.text.trim())
+    readonly property bool versionNew: versionOk && newVersion.text.trim() !== root.app.release
+
     function inGroup(g) {
         return (root.app.modules ?? []).filter(m => m.group === g)
     }
@@ -27,6 +35,11 @@ Item {
     }
     function others() {
         return (root.app.modules ?? []).filter(m => !root.known(m.group))
+    }
+
+    Connections {
+        target: root.app
+        function onReleaseNextChanged() { newVersion.text = root.app.releaseNext }
     }
 
     Flickable {
@@ -90,6 +103,48 @@ Item {
                 color: Pal.textDim
                 font.pixelSize: Pal.fs(12)
                 horizontalAlignment: Text.AlignHCenter
+            }
+            Section {
+                title: "Versión de NixOS"
+                subtitle: "Cambia la versión de nixpkgs en flake.nix, actualiza flake.lock, valida y reconstruye. system.stateVersion no se modifica."
+                SettingRow {
+                    label: "Versión actual"
+                    hint: "Canal de nixpkgs en flake.nix"
+                    Badge { text: root.app.release !== "" ? root.app.release : "desconocida"; tone: "accent" }
+                }
+                SettingRow {
+                    label: "Nueva versión"
+                    hint: root.app.releaseNext !== "" ? "Formato AA.05 o AA.11. Siguiente: " + root.app.releaseNext : "Formato AA.05 o AA.11"
+                    Field {
+                        id: newVersion
+                        Layout.preferredWidth: 130
+                        mono: true
+                        placeholder: "26.11"
+                        onAccepted: if (root.versionNew) upgradeBtn.clicked()
+                        Component.onCompleted: text = root.app.releaseNext
+                    }
+                }
+                SettingRow {
+                    label: "Reconstruir"
+                    hint: "Para un cambio de versión suele convenir «Al arrancar»"
+                    Segmented {
+                        options: root.modeOptions
+                        value: root.app.applyMode
+                        onPicked: id => root.app.applyMode = id
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    Btn {
+                        id: upgradeBtn
+                        kind: "primary"
+                        icon: "⟳"
+                        label: "Cambiar a " + newVersion.text.trim() + " y reconstruir"
+                        enabled: root.versionNew && !root.app.runner.running
+                        onClicked: root.app.upgradeRelease(newVersion.text.trim(), root.app.applyMode)
+                    }
+                }
             }
             Item { Layout.preferredHeight: 8 }
         }

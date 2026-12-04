@@ -32,6 +32,14 @@ Antes, la insignia «✔ en tu config» aparecía en cuanto el paquete se escrib
 4. **Cambios** (*Revisar y aplicar*): única pantalla para instalar. Estado paso a paso, elección del modo, resumen, diff y pestaña *Terminal* con la salida en vivo y una línea para comandos manuales.
 5. Si se eligió *al próximo arranque*, aparece un aviso con el botón *Reiniciar ahora*.
 
+## Versión de NixOS
+
+Al final de **Módulos** hay una sección para cambiar la versión de nixpkgs (por ejemplo 26.05 → 26.11) y reconstruir en un paso.
+
+- `release` y `release-set` (`main.rs`) leen y reescriben solo la línea `NixOS/nixpkgs/nixos-AA.MM` de `flake.nix`; `nixpkgs-unstable` y `system.stateVersion` no se tocan. Solo se aceptan versiones `AA.05` o `AA.11`.
+- `upgradeRelease` (`Installer.qml`) guarda el cambio, ejecuta `nix flake update <input>` y después el mismo `stepScript` (dry-build antes de `sudo`) en el modo elegido: `switch`, `boot` o `test`.
+- El cambio aparece como pendiente (`NixOS: 26.05 → 26.11`) y *Deshacer* restaura `flake.nix`. Si se deshace tras actualizar, Nix vuelve a bloquear nixpkgs en el siguiente rebuild.
+
 ## Cómo funciona por dentro
 
 - El backend (`status`) devuelve `pending` (paquetes añadidos o quitados respecto al último estado aceptado), `fingerprint` (huella de los archivos cambiados) y `bootPending`.

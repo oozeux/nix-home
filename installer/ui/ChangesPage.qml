@@ -378,7 +378,7 @@ Item {
                                         Text {
                                             Layout.fillWidth: true
                                             elide: Text.ElideMiddle
-                                            text: modelData.kind === "module" ? (modelData.action === "add" ? "Se activa" : "Se desactiva") : modelData.kind === "gpu" ? "Cambia el controlador de vídeo" : (modelData.action === "add" ? "Se añade en " : "Se quita de ") + modelData.file
+                                            text: modelData.kind === "module" ? (modelData.action === "add" ? "Se activa" : "Se desactiva") : modelData.kind === "gpu" ? "Cambia el controlador de vídeo" : modelData.kind === "release" ? "Cambia la versión de nixpkgs en flake.nix" : (modelData.action === "add" ? "Se añade en " : "Se quita de ") + modelData.file
                                             color: Pal.textDim
                                             font.pixelSize: Pal.fs(11)
                                         }
